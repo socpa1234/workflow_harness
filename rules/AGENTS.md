@@ -54,7 +54,7 @@
 ## 프로젝트 공유 작업 메모리
 
 - 메모리는 세션별이 아니라 프로젝트별로 공유한다. coding·infra 등 순차적으로 사용하는 서로 다른 세션도 같은 기록으로 맥락을 이어받는다.
-- Git 레포 루트의 로컬 `.harness/`에 아래 구조를 사용한다. 생성·Git 제외·충돌 처리는 [계획 거버넌스](governance/planning.md)의 위치 규칙을 따른다.
+- 주 worktree 루트의 로컬 `.harness/`에 아래 구조를 사용한다. linked worktree에서 작업할 때도 같은 위치를 쓴다. 생성·Git 제외·충돌 처리는 [계획 거버넌스](governance/planning.md)의 위치 규칙을 따른다.
 
 ```text
 .harness/

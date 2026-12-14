@@ -141,16 +141,108 @@ class InstallerTests(unittest.TestCase):
             self.runcli('install','--tool','codex','--version','v0.1.0','--archive',str(archive),'--checksums',str(sums),source=False)
         self.assertFalse(self.root.exists())
 
+    def git(self, *parts):
+        subprocess.run(['git', '-c', 'user.name=Test', '-c', 'user.email=test@example.com',
+                        '-c', 'protocol.file.allow=always', *parts], check=True, capture_output=True)
+
+    def repo_with_commit(self, name):
+        repo = self.base/name
+        self.git('init', '-q', str(repo))
+        self.git('-C', str(repo), 'commit', '--allow-empty', '-qm', 'init')
+        return repo
+
     def test_init_linked_worktree_and_tracked_conflict(self):
-        repo=self.base/'repo';subprocess.run(['git','init','-q',str(repo)],check=True)
-        subprocess.run(['git','-C',str(repo),'-c','user.name=Test','-c','user.email=test@example.com','commit','--allow-empty','-qm','init'],check=True)
-        worktree=self.base/'worktree'
-        subprocess.run(['git','-C',str(repo),'worktree','add','-qb','other',str(worktree)],check=True)
-        self.runcli('init',str(worktree))
-        p=repo/'.harness/plans/tracked.md';p.parent.mkdir(parents=True);p.write_text('tracked')
-        subprocess.run(['git','-C',str(repo),'add','-f',str(p)],check=True)
-        with self.assertRaises(cli.Error):self.runcli('init',str(repo))
-        self.assertEqual(p.read_text(),'tracked')
+        repo = self.repo_with_commit('repo')
+        worktree = self.base/'worktree'
+        self.git('-C', str(repo), 'worktree', 'add', '-qb', 'other', str(worktree))
+        self.runcli('init', str(worktree))
+        self.assertTrue((repo/'.harness/memory/current.md').is_file())
+        self.assertFalse((worktree/'.harness').exists())
+        p = repo/'.harness/plans/tracked.md'; p.parent.mkdir(parents=True, exist_ok=True); p.write_text('tracked')
+        self.git('-C', str(repo), 'add', '-f', str(p))
+        with self.assertRaises(cli.Error): self.runcli('init', str(worktree))
+        self.assertEqual(p.read_text(), 'tracked')
+
+    def test_init_from_subdirectories_uses_main_worktree(self):
+        repo = self.repo_with_commit('repo')
+        (repo/'a/b').mkdir(parents=True)
+        worktree = self.base/'worktree'
+        self.git('-C', str(repo), 'worktree', 'add', '-qb', 'other', str(worktree))
+        (worktree/'sub').mkdir()
+        self.runcli('init', str(repo/'a/b'))
+        self.runcli('init', str(worktree/'sub'))
+        self.assertTrue((repo/'.harness/memory/current.md').is_file())
+        self.assertFalse((repo/'a/b/.harness').exists())
+        self.assertFalse((worktree/'.harness').exists())
+        self.assertFalse((worktree/'sub/.harness').exists())
+
+    def test_removing_linked_worktree_keeps_main_workspace(self):
+        repo = self.repo_with_commit('repo')
+        worktree = self.base/'worktree'
+        self.git('-C', str(repo), 'worktree', 'add', '-qb', 'other', str(worktree))
+        self.runcli('init', str(worktree))
+        (repo/'.harness/plans/P01.md').write_text('plan')
+        self.git('-C', str(repo), 'worktree', 'remove', str(worktree))
+        self.assertEqual((repo/'.harness/plans/P01.md').read_text(), 'plan')
+
+    def test_linked_worktree_with_own_workspace_is_refused(self):
+        repo = self.repo_with_commit('repo')
+        worktree = self.base/'worktree'
+        self.git('-C', str(repo), 'worktree', 'add', '-qb', 'other', str(worktree))
+        local = worktree/'.harness/plans/P01.md'; local.parent.mkdir(parents=True); local.write_text('split')
+        with self.assertRaises(cli.Error): self.runcli('init', str(worktree))
+        self.assertEqual(local.read_text(), 'split')
+        self.assertFalse((repo/'.harness').exists())
+
+    def test_bare_repository_worktree_keeps_local_workspace(self):
+        bare = self.base/'bare.git'
+        self.git('init', '-q', '--bare', str(bare))
+        seed = self.repo_with_commit('seed')
+        self.git('-C', str(seed), 'push', '-q', str(bare), 'HEAD:refs/heads/main')
+        worktree = self.base/'worktree'
+        self.git('-C', str(bare), 'worktree', 'add', '-q', str(worktree), 'main')
+        out = io.StringIO()
+        with patch('sys.stdout', out): self.runcli('init', str(worktree))
+        self.assertIn('Warning: main worktree cannot be determined', out.getvalue())
+        current = worktree/'.harness/memory/current.md'
+        current.write_text('Keep this memory')
+        self.runcli('init', str(worktree))
+        self.assertEqual(current.read_text(), 'Keep this memory')
+
+    def test_submodule_linked_worktree_uses_submodule_checkout(self):
+        sub = self.repo_with_commit('sub')
+        superproject = self.repo_with_commit('super')
+        self.git('-C', str(superproject), 'submodule', 'add', '-q', str(sub), 'sm')
+        checkout = superproject/'sm'
+        worktree = self.base/'sm linked'
+        self.git('-C', str(checkout), 'worktree', 'add', '-qb', 'other', str(worktree))
+        self.runcli('init', str(worktree))
+        self.assertTrue((checkout/'.harness/memory/current.md').is_file())
+        self.assertFalse((worktree/'.harness').exists())
+        self.assertFalse(any((superproject/'.git/modules').rglob('.harness')))
+
+    def test_separate_git_dir_linked_worktree_keeps_local_workspace(self):
+        main = self.base/'main'
+        self.git('init', '-q', '--separate-git-dir', str(self.base/'separate.git'), str(main))
+        self.git('-C', str(main), 'commit', '--allow-empty', '-qm', 'init')
+        worktree = self.base/'worktree'
+        self.git('-C', str(main), 'worktree', 'add', '-qb', 'other', str(worktree))
+        out = io.StringIO()
+        with patch('sys.stdout', out): self.runcli('init', str(worktree))
+        self.assertIn('Warning: main worktree cannot be determined', out.getvalue())
+        self.assertTrue((worktree/'.harness/memory/current.md').is_file())
+        out = io.StringIO()
+        with patch('sys.stdout', out): self.runcli('init', str(main))
+        self.assertNotIn('Warning', out.getvalue())
+        self.assertTrue((main/'.harness/memory/current.md').is_file())
+        self.assertFalse((self.base/'separate.git/.harness').exists())
+
+    def test_first_worktree_parsing(self):
+        nul = 'worktree /a b/main\0HEAD 1\0branch refs/heads/main\0\0worktree /a b/other\0HEAD 2\0\0'
+        self.assertEqual(cli.first_worktree(nul, True), (Path('/a b/main'), False))
+        lines = 'worktree /x y/repo.git\nbare\n\nworktree /x y/wt\nHEAD 3\n'
+        self.assertEqual(cli.first_worktree(lines, False), (Path('/x y/repo.git'), True))
+        with self.assertRaises(cli.Error): cli.first_worktree('', False)
 
     def test_update_inherits_custom_bin_directory(self):
         self.runcli('install','--tool','codex')

@@ -212,7 +212,7 @@ def block(root, version=VERSION):
             'Harness root: ' + str(active) + '\n'
             'Before plan review, use plan_reviewer with original requirements and all project plans.\n'
             'Follow the workflow routing rules: formal work requires implementation_reviewer after checks; lightweight work uses conditional review. Use a CODE/RUN/ENV request when reviewing.\n'
-            'Project plans and shared memory live at the Git repository root under .harness/.\n'
+            'Project plans and shared memory live under .harness/ at the root of the main Git worktree, also when working in a linked worktree; where the main worktree cannot be determined, use the current worktree. workflow-harness init --dry-run shows the location.\n'
             + END + '\n')
 
 
@@ -520,8 +520,90 @@ def git(repo, *parts):
     return subprocess.check_output(['git', '-C', str(repo), *parts], text=True, encoding='utf-8').strip()
 
 
+def quiet_git(repo, *parts):
+    return subprocess.check_output(['git', '-C', str(repo), *parts], text=True, encoding='utf-8',
+                                   stderr=subprocess.DEVNULL).strip()
+
+
+def common_dir(path):
+    # --path-format needs Git 2.31; older Git prints the path relative to the -C directory.
+    try:
+        return Path(quiet_git(path, 'rev-parse', '--path-format=absolute', '--git-common-dir'))
+    except subprocess.CalledProcessError:
+        found = Path(git(path, 'rev-parse', '--git-common-dir'))
+        return found if found.is_absolute() else Path(path) / found
+
+
+def first_worktree(output, nul):
+    # First record of `git worktree list --porcelain`: (path, is_bare).
+    if nul:
+        record = output.split('\0\0')[0].split('\0')
+    else:
+        record = output.split('\n\n')[0].split('\n')
+    paths = [line[len('worktree '):] for line in record if line.startswith('worktree ')]
+    if not paths:
+        raise Error('Unexpected git worktree list output')
+    return Path(paths[0]), 'bare' in record
+
+
+def same_path(a, b):
+    try:
+        return os.path.samefile(str(a), str(b))
+    except OSError:
+        return False
+
+
+def workspace_root(start):
+    """Return (root, note) where project .harness lives.
+
+    note is None when the current worktree is used normally, 'main' when a linked
+    worktree uses the main worktree, and 'unshared' when the main worktree cannot
+    be determined (bare or separate git directory) and the current worktree is used.
+    """
+    current = Path(git(start, 'rev-parse', '--show-toplevel'))
+    gitdir = Path(git(start, 'rev-parse', '--absolute-git-dir'))
+    common = common_dir(start)
+    if same_path(gitdir, common):
+        return current.resolve(), None
+    # -z needs Git 2.36; fall back to line output on older Git.
+    try:
+        listed = first_worktree(quiet_git(start, 'worktree', 'list', '--porcelain', '-z'), True)
+    except subprocess.CalledProcessError:
+        listed = first_worktree(git(start, 'worktree', 'list', '--porcelain'), False)
+    first, bare = listed
+    if bare:
+        return current.resolve(), 'unshared'
+    candidates = [first]
+    try:
+        configured = quiet_git(start, 'config', '--file', str(common / 'config'), 'core.worktree')
+        if configured:
+            candidates.append(common / configured)
+    except subprocess.CalledProcessError:
+        pass
+    for candidate in candidates:
+        if not candidate.is_dir():
+            continue
+        try:
+            top = Path(quiet_git(candidate, 'rev-parse', '--show-toplevel'))
+            other = common_dir(candidate)
+        except subprocess.CalledProcessError:
+            continue
+        if same_path(top, candidate) and same_path(other, common):
+            return top.resolve(), 'main'
+    return current.resolve(), 'unshared'
+
+
 def init_project(args):
-    repo = Path(git(args.repo, 'rev-parse', '--show-toplevel')).resolve()
+    current = Path(git(args.repo, 'rev-parse', '--show-toplevel')).resolve()
+    repo, note = workspace_root(args.repo)
+    if note == 'main' and not same_path(repo, current):
+        local = current / '.harness'
+        if local.exists() or local.is_symlink() or reparse_point(local):
+            raise Error('Linked worktree already has .harness; merge it into the main worktree manually: ' + str(local))
+        print('Linked worktree: using the main worktree for plans and memory.')
+    elif note == 'unshared':
+        print('Warning: main worktree cannot be determined; plans and memory stay in this worktree, are not shared '
+              'with other worktrees, and are deleted if this worktree is removed.')
     tracked = git(repo, 'ls-files', '--', '.harness')
     if tracked:
         raise Error('Tracked .harness files; resolve manually before init')

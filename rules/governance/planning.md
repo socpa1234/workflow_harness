@@ -153,13 +153,17 @@ ticket: null
 
 ## 로컬 계획·메모리 위치와 Git 관리
 
-- 프로젝트 계획·메모리의 정본은 코드 레포 루트의 `.harness/`에 둔다. `plans/`, `memory/current.md`, `memory/progress/`, `memory/history/`로 구분한다.
-- 작업 시작 시 Git 레포 루트를 확인하고 `.harness/plans/`의 작업 묶음·완료 표시와 현재 계획 전체의 관계를 확인하고 대상 계획·관련 메모리를 읽는다. 다른 위치에 복제 정본을 만들지 않는다.
+- 프로젝트 계획·메모리의 정본은 주 worktree 루트의 `.harness/`에 둔다. `plans/`, `memory/current.md`, `memory/progress/`, `memory/history/`로 구분한다.
+- 주 worktree는 linked worktree에서 Git이 알려 주는 주 작업 폴더다. linked worktree에서 작업할 때도 주 worktree의 `.harness/`를 읽고 쓰며 linked worktree에 사본을 만들지 않는다. 주 worktree가 bare 저장소이거나 확정할 수 없는 배치(예: git 디렉터리를 따로 둔 저장소의 linked worktree)에서는 현재 worktree 루트를 쓴다. 이때는 worktree 사이에 정본을 공유하지 않으며, 그 linked worktree를 지우면 기록도 지워질 수 있다.
+- 판별 절차의 상세는 설치 CLI의 `init`을 따른다. 위치가 확실하지 않으면 `workflow-harness init <저장소> --dry-run`으로 아무것도 바꾸지 않고 위치를 확인한다. CLI를 쓸 수 없으면 `--git-dir`과 `--git-common-dir`이 같은지로 linked 여부만 보고, linked면 Git이 알려 주는 주 작업 폴더를 사용자에게 확인한 뒤 쓴다.
+- 주 worktree에 쓸 수 없으면(도구의 쓰기 허가·샌드박스) 멈추고 사용자에게 그 경로의 쓰기 허가를 요청한다. 허가가 없으면 계획과 기록을 대화로만 보고하고 기록하지 못했음을 알린다.
+- linked worktree에 이미 `.harness/`가 있으면 옮기거나 합치지 않고 알려 사용자와 정리한다. linked worktree를 지우기 전에 그 안에 `.harness/`가 있는지 확인한다.
+- 작업 시작 시 `.harness/`의 위치를 확인하고 `.harness/plans/`의 작업 묶음·완료 표시와 현재 계획 전체의 관계를 확인하고 대상 계획·관련 메모리를 읽는다. 다른 위치에 복제 정본을 만들지 않는다.
 - `.harness/`는 개인 로컬 작업 공간이다. 공유 `.gitignore` 대신 `git rev-parse --git-path info/exclude`가 가리키는 로컬 제외 파일에 `/.harness/`를 등록한다. worktree에서는 `.git`이 디렉토리라고 가정하지 않는다.
 - 생성 전에 해당 경로의 기존 파일·심볼릭 링크·추적 여부를 확인한다. 이미 추적된 파일은 ignore로 숨길 수 없으므로 자동 삭제·추적 해제하지 않고 충돌을 사용자와 해결한다.
 - `.harness/`를 커밋·푸시·릴리스 패키지에 포함하지 않는다. 강제 추가하지 않으며 게시 전에 추적 목록과 패키지 내용을 확인한다.
 - 공통 규칙·검토자 역할은 설치된 하네스에서 참조하고 공동 레포에 개인 등록 설정을 기본으로 추가하지 않는다.
-- 계획에는 기준 코드의 브랜치·커밋과 관련 미커밋 변경을 명시한다. 다른 clone·환경으로 기록은 자동 전달되지 않는다. 백업·동기화 및 worktree 간 공유 방식은 후속 설계한다.
+- 계획에는 기준 코드의 브랜치·커밋과 관련 미커밋 변경을 명시한다. 같은 저장소의 worktree는 주 worktree의 기록 하나를 공유한다. 다른 clone·환경으로 기록은 자동 전달되지 않으며, 백업·동기화는 후속 설계한다.
 - 회사 관련 기록은 회사 관리 범위에 유지한다. 개인 공개 규칙 저장소에는 포함하지 않는다.
 
 ## 미완결 사항과 불확실성
