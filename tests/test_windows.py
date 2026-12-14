@@ -310,11 +310,18 @@ class WindowsTests(WindowsFixture):
         self.assertIn('using the main worktree', out.getvalue())
         self.assertTrue((repo/'.harness/memory/current.md').is_file())
         self.assertFalse((worktree/'.harness').exists())
+        (repo/'sub dir').mkdir()
+        main_start = str(repo/'sub dir')
+        if os.name == 'nt':
+            # Git answers relative to this spelling, so the main worktree must still match itself.
+            main_start = main_start.upper().replace('\\', '/')
         out = io.StringIO()
         with redirect_stdout(out):
-            cli.main(['init', str(repo), '--yes'])
+            cli.main(['init', main_start, '--yes'])
         self.assertNotIn('Warning', out.getvalue())
         self.assertNotIn('using the main worktree', out.getvalue())
+        self.assertFalse((repo/'sub dir/.harness').exists())
+        self.assertEqual(cli.workspace_root(main_start), (repo.resolve(), None))
 
     @unittest.skipUnless(os.name == 'nt', 'requires native Windows PowerShell')
     def test_native_powershell_lifecycle_and_exit_codes(self):
