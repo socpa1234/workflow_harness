@@ -290,6 +290,32 @@ class WindowsTests(WindowsFixture):
                     self.runcli('uninstall')
         self.assertEqual({p: p.read_bytes() for p in self.home.rglob('*') if p.is_file()}, before)
 
+    def test_linked_worktree_init_uses_main_worktree(self):
+        def git(*parts):
+            subprocess.run(['git', '-c', 'user.name=Test', '-c', 'user.email=test@example.com', *parts],
+                           check=True, capture_output=True)
+        repo = self.home/'main \ud55c\uae00 (repo)'
+        git('init', '-q', str(repo))
+        git('-C', str(repo), 'commit', '--allow-empty', '-qm', 'init')
+        worktree = self.home/'linked \ud55c\uae00 & wt'
+        git('-C', str(repo), 'worktree', 'add', '-qb', 'other', str(worktree))
+        (worktree/'sub dir').mkdir()
+        start = str(worktree/'sub dir')
+        if os.name == 'nt':
+            # Case and separator differences must not hide that both paths are the same folder.
+            start = start.upper().replace('\\', '/')
+        out = io.StringIO()
+        with redirect_stdout(out):
+            cli.main(['init', start, '--yes'])
+        self.assertIn('using the main worktree', out.getvalue())
+        self.assertTrue((repo/'.harness/memory/current.md').is_file())
+        self.assertFalse((worktree/'.harness').exists())
+        out = io.StringIO()
+        with redirect_stdout(out):
+            cli.main(['init', str(repo), '--yes'])
+        self.assertNotIn('Warning', out.getvalue())
+        self.assertNotIn('using the main worktree', out.getvalue())
+
     @unittest.skipUnless(os.name == 'nt', 'requires native Windows PowerShell')
     def test_native_powershell_lifecycle_and_exit_codes(self):
         self.runcli('install')
