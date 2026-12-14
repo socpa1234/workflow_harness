@@ -71,7 +71,7 @@ sh /tmp/workflow-harness-install.sh --version v0.2.2 --tool both --yes
 
 ## 기존 설정과 데이터
 
-기존 개인 AGENTS.md / CLAUDE.md는 하네스 관리 블록만 추가한다. 지침 파일 symlink, 기존 비소유 reviewer 등록, 수정된 관리 블록·설치 파일은 덮어쓰지 않고 중단한다. 기존 plan-reviewer 링크가 개발 체크아웃의 .codex/agents/plan-reviewer.toml을 가리키고 내용이 배포된 개발 등록 원본과 일치하면 백업 전환한다. 다른 링크·파일은 충돌로 보존한다.
+기존 개인 AGENTS.md / CLAUDE.md는 하네스 관리 블록만 추가한다. 업데이트는 이전 관리 블록을 지우고 새 블록을 파일 끝에 붙이며, 블록 밖 내용은 바꾸지 않는다. 지침 파일 symlink, 기존 비소유 reviewer 등록, 수정된 관리 블록·설치 파일은 덮어쓰지 않고 중단한다. 기존 plan-reviewer 링크가 개발 체크아웃의 .codex/agents/plan-reviewer.toml을 가리키고 내용이 배포된 개발 등록 원본과 일치하면 백업 전환한다. 다른 링크·파일은 충돌로 보존한다.
 
 변경 목록은 항상 표시한다. 비대화형 실행은 --yes가 필요하며 --dry-run은 설치 설정을 변경하지 않는다. root/backups/에 변경 전 내용과 복구 자료가 남는다. 실행 중 강제 종료 후 .lock이 남았다면 재실행하지 말고 backups의 changes.json과 실제 파일을 확인해 복구해야 한다.
 
@@ -87,7 +87,7 @@ workflow-harness uninstall --yes
 
 ## 프로젝트 작업 공간
 
-init은 Git 루트에 .harness/plans와 memory/current.md, progress, history를 생성한다. git rev-parse --git-path info/exclude에 /.harness/를 추가하고 제외 동작을 확인한다. 공유 .gitignore를 수정하거나 파일을 스테이징하지 않는다. 기존 계획과 메모리는 보존한다. 다른 clone/환경으로의 자동 동기화는 지원하지 않는다.
+init은 주 worktree 루트에 .harness/plans와 memory/current.md, progress, history를 생성한다. linked worktree나 하위 폴더에서 실행해도 주 worktree에 만든다. 주 worktree를 확정할 수 없는 배치(bare 저장소, git 디렉터리를 따로 둔 저장소의 linked worktree)에서는 현재 worktree에 만들고, 공유되지 않으며 worktree를 지우면 함께 지워질 수 있다고 경고한다. 이미 .harness/가 있는 linked worktree에서는 합치지 않고 멈춘다. --dry-run은 아무것도 바꾸지 않고 위치만 보여 준다. git rev-parse --git-path info/exclude에 /.harness/를 추가하고 제외 동작을 확인한다. 공유 .gitignore를 수정하거나 파일을 스테이징하지 않는다. 기존 계획과 메모리는 보존한다. 다른 clone/환경으로의 자동 동기화는 지원하지 않는다.
 
 ## 새 세션 확인
 
