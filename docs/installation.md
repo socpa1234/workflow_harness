@@ -87,7 +87,7 @@ workflow-harness uninstall --yes
 
 ## 프로젝트 작업 공간
 
-init은 주 worktree 루트에 .harness/plans와 memory/current.md, progress, history를 생성한다. linked worktree나 하위 폴더에서 실행해도 주 worktree에 만든다. 주 worktree를 확정할 수 없는 배치(bare 저장소, git 디렉터리를 따로 둔 저장소의 linked worktree)에서는 현재 worktree에 만들고, 공유되지 않으며 worktree를 지우면 함께 지워질 수 있다고 경고한다. 이미 .harness/가 있는 linked worktree에서는 합치지 않고 멈춘다. --dry-run은 아무것도 바꾸지 않고 위치만 보여 준다. git rev-parse --git-path info/exclude에 /.harness/를 추가하고 제외 동작을 확인한다. 공유 .gitignore를 수정하거나 파일을 스테이징하지 않는다. 기존 계획과 메모리는 보존한다. 다른 clone/환경으로의 자동 동기화는 지원하지 않는다.
+init은 주 worktree 루트에 .harness/plans와 memory/current.md, progress, history를 생성한다. linked worktree나 하위 폴더에서 실행해도 주 worktree에 만든다. 주 worktree를 확정할 수 없는 배치(bare 저장소, git 디렉터리를 따로 둔 저장소의 linked worktree)에서는 현재 worktree에 만들고, 공유되지 않으며 worktree를 지우면 함께 지워질 수 있다고 경고한다. 이미 .harness/가 있는 linked worktree에서는 합치지 않고 멈춘다. --dry-run은 아무것도 바꾸지 않고 작업 공간 위치와 제외 파일 변경 예정을 보여 준다. git rev-parse --git-path info/exclude에 /.harness/를 추가하고 제외 동작을 확인한다. 공유 .gitignore를 수정하거나 파일을 스테이징하지 않는다. 기존 계획과 메모리는 보존한다. 다른 clone/환경으로의 자동 동기화는 지원하지 않는다.
 
 ## 새 세션 확인
 
