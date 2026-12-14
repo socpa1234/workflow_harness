@@ -141,9 +141,9 @@ class InstallerTests(unittest.TestCase):
             self.runcli('install','--tool','codex','--version','v0.1.0','--archive',str(archive),'--checksums',str(sums),source=False)
         self.assertFalse(self.root.exists())
 
-    def git(self, *parts):
-        subprocess.run(['git', '-c', 'user.name=Test', '-c', 'user.email=test@example.com',
-                        '-c', 'protocol.file.allow=always', *parts], check=True, capture_output=True)
+    def git(self, *parts, extra=()):
+        subprocess.run(['git', '-c', 'user.name=Test', '-c', 'user.email=test@example.com', *extra, *parts],
+                       check=True, capture_output=True)
 
     def repo_with_commit(self, name):
         repo = self.base/name
@@ -160,7 +160,7 @@ class InstallerTests(unittest.TestCase):
         self.assertFalse((worktree/'.harness').exists())
         p = repo/'.harness/plans/tracked.md'; p.parent.mkdir(parents=True, exist_ok=True); p.write_text('tracked')
         self.git('-C', str(repo), 'add', '-f', str(p))
-        with self.assertRaises(cli.Error): self.runcli('init', str(worktree))
+        with self.assertRaisesRegex(cli.Error, 'Tracked .harness'): self.runcli('init', str(worktree))
         self.assertEqual(p.read_text(), 'tracked')
 
     def test_init_from_subdirectories_uses_main_worktree(self):
@@ -176,6 +176,40 @@ class InstallerTests(unittest.TestCase):
         self.assertFalse((worktree/'.harness').exists())
         self.assertFalse((worktree/'sub/.harness').exists())
 
+    def test_linked_worktree_dry_run_reports_main_location_only(self):
+        repo = self.repo_with_commit('repo')
+        worktree = self.base/'worktree'
+        self.git('-C', str(repo), 'worktree', 'add', '-qb', 'other', str(worktree))
+        exclude = Path(subprocess.check_output(['git', '-C', str(repo), 'rev-parse', '--git-path', 'info/exclude'], text=True).strip())
+        exclude = exclude if exclude.is_absolute() else repo/exclude
+        before = exclude.read_text() if exclude.exists() else None
+        out = io.StringIO()
+        with patch('sys.stdout', out): cli.main(['init', str(worktree), '--dry-run'])
+        self.assertIn('using the main worktree', out.getvalue())
+        self.assertIn('Initialize local workspace: ' + str((repo/'.harness').resolve()), out.getvalue())
+        self.assertFalse((repo/'.harness').exists())
+        self.assertFalse((worktree/'.harness').exists())
+        self.assertEqual(exclude.read_text() if exclude.exists() else None, before)
+
+    def test_common_dir_resolves_relative_to_start(self):
+        repo = self.repo_with_commit('repo')
+        (repo/'a/b').mkdir(parents=True)
+        self.assertTrue(os.path.samefile(cli.common_dir(repo/'a/b'), repo/'.git'))
+        with patch.object(cli, 'git', return_value='../../.git'):
+            self.assertEqual(cli.common_dir(Path('/x/a/b')), Path('/x/a/b/../../.git'))
+
+    def test_worktree_list_falls_back_without_nul_output(self):
+        repo = self.repo_with_commit('repo')
+        worktree = self.base/'worktree'
+        self.git('-C', str(repo), 'worktree', 'add', '-qb', 'other', str(worktree))
+        real = cli.quiet_git
+        def old_git(path, *parts):
+            if '-z' in parts:
+                raise subprocess.CalledProcessError(129, 'git')
+            return real(path, *parts)
+        with patch.object(cli, 'quiet_git', side_effect=old_git):
+            self.assertEqual(cli.workspace_root(worktree), (repo.resolve(), 'main'))
+
     def test_removing_linked_worktree_keeps_main_workspace(self):
         repo = self.repo_with_commit('repo')
         worktree = self.base/'worktree'
@@ -190,7 +224,7 @@ class InstallerTests(unittest.TestCase):
         worktree = self.base/'worktree'
         self.git('-C', str(repo), 'worktree', 'add', '-qb', 'other', str(worktree))
         local = worktree/'.harness/plans/P01.md'; local.parent.mkdir(parents=True); local.write_text('split')
-        with self.assertRaises(cli.Error): self.runcli('init', str(worktree))
+        with self.assertRaisesRegex(cli.Error, 'already has .harness'): self.runcli('init', str(worktree))
         self.assertEqual(local.read_text(), 'split')
         self.assertFalse((repo/'.harness').exists())
 
@@ -212,7 +246,7 @@ class InstallerTests(unittest.TestCase):
     def test_submodule_linked_worktree_uses_submodule_checkout(self):
         sub = self.repo_with_commit('sub')
         superproject = self.repo_with_commit('super')
-        self.git('-C', str(superproject), 'submodule', 'add', '-q', str(sub), 'sm')
+        self.git('-C', str(superproject), 'submodule', 'add', '-q', str(sub), 'sm', extra=('-c', 'protocol.file.allow=always'))
         checkout = superproject/'sm'
         worktree = self.base/'sm linked'
         self.git('-C', str(checkout), 'worktree', 'add', '-qb', 'other', str(worktree))

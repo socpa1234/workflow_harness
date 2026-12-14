@@ -526,12 +526,10 @@ def quiet_git(repo, *parts):
 
 
 def common_dir(path):
-    # --path-format needs Git 2.31; older Git prints the path relative to the -C directory.
-    try:
-        return Path(quiet_git(path, 'rev-parse', '--path-format=absolute', '--git-common-dir'))
-    except subprocess.CalledProcessError:
-        found = Path(git(path, 'rev-parse', '--git-common-dir'))
-        return found if found.is_absolute() else Path(path) / found
+    # A relative answer is relative to the -C directory. --path-format=absolute is avoided:
+    # Git before 2.31 echoes unknown rev-parse options instead of failing.
+    found = Path(git(path, 'rev-parse', '--git-common-dir'))
+    return found if found.is_absolute() else Path(path) / found
 
 
 def first_worktree(output, nul):
@@ -594,10 +592,10 @@ def workspace_root(start):
 
 
 def init_project(args):
-    current = Path(git(args.repo, 'rev-parse', '--show-toplevel')).resolve()
+    here = Path(git(args.repo, 'rev-parse', '--show-toplevel')).resolve()
     repo, note = workspace_root(args.repo)
-    if note == 'main' and not same_path(repo, current):
-        local = current / '.harness'
+    if note == 'main' and not same_path(repo, here):
+        local = here / '.harness'
         if local.exists() or local.is_symlink() or reparse_point(local):
             raise Error('Linked worktree already has .harness; merge it into the main worktree manually: ' + str(local))
         print('Linked worktree: using the main worktree for plans and memory.')
