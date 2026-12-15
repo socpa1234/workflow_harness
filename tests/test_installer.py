@@ -3,17 +3,55 @@ import io
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tarfile
 import tempfile
 import unittest
 from unittest.mock import patch
+from contextlib import redirect_stdout
 
 ROOT = Path(__file__).resolve().parent.parent
 spec = importlib.util.spec_from_file_location('cli', ROOT/'lib/harness_cli.py')
 cli = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(cli)
+# Captured before any test patches HOME, to prove tests never touch the real installation.
+if os.name == 'nt':
+    REAL_HOME = Path.home()  # The suite below is skipped on Windows.
+else:
+    import pwd
+    REAL_HOME = Path(pwd.getpwuid(os.getuid()).pw_dir)
+REAL_WATCH = [REAL_HOME/'.codex/AGENTS.md', REAL_HOME/'.claude/CLAUDE.md',
+              REAL_HOME/'.local/share/workflow-harness/manifest.json', REAL_HOME/'.local/bin/workflow-harness']
+
+
+def real_state():
+    # Existence, size and mtime only; contents are never read.
+    return [(str(p), p.exists(), p.stat().st_size if p.exists() else None, p.stat().st_mtime_ns if p.exists() else None)
+            for p in REAL_WATCH]
+
+
+def variant_source(base, tag, exit_code=None, version_file=None):
+    """Copy the package with a different installer so install/update must delegate to it."""
+    source = base/('variant ' + tag)
+    for rel in cli.PACKAGE_FILES:
+        target = source/rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(ROOT/rel, target)
+    version = cli.VERSION + '-' + tag
+    (source/'VERSION').write_text((version_file or version) + '\n', encoding='utf-8')
+    code = source/'lib/harness_cli.py'
+    text = code.read_text(encoding='utf-8')
+    replacements = [("VERSION = '" + cli.VERSION + "'", "VERSION = '" + version + "'"),
+                    ('Project plans and shared memory live under', 'Project plans (variant ' + tag + ') and shared memory live under')]
+    if exit_code is not None:
+        replacements.append(('def main(argv=None):\n', 'def main(argv=None):\n    return ' + str(exit_code) + '\n'))
+    for old, new in replacements:
+        assert text.count(old) == 1, old
+        text = text.replace(old, new)
+    code.write_text(text, encoding='utf-8')
+    return source, version
 
 @unittest.skipIf(os.name == 'nt', 'Legacy macOS symlink suite; native Windows is covered by test_windows')
 class InstallerTests(unittest.TestCase):
@@ -323,5 +361,99 @@ class InstallerTests(unittest.TestCase):
         self.assertEqual(result.returncode,0,result.stderr)
         self.assertIn('OK',result.stdout)
         self.runcli('uninstall')
+
+    def run_child(self, *args):
+        env = {k: v for k, v in os.environ.items() if k != cli.DELEGATED}
+        return subprocess.run([sys.executable, str(ROOT/'lib/harness_cli.py'), *args, '--root', str(self.root),
+                               '--bin-dir', str(self.bin)], env=env, capture_output=True, text=True)
+
+    def installed_blocks(self):
+        manifest = json.loads((self.root/'manifest.json').read_text(encoding='utf-8'))
+        files = [(self.home/'.codex/AGENTS.md').read_text(encoding='utf-8'),
+                 (self.home/'.claude/CLAUDE.md').read_text(encoding='utf-8')]
+        return manifest, files, [e['block'] for e in manifest['entries'] if e.get('block')]
+
+    def test_update_delegates_to_target_package_installer(self):
+        before = real_state()
+        self.runcli('install', '--tool', 'both')
+        source, version = variant_source(self.base, 'a')
+        result = self.run_child('update', '--version', version, '--source', str(source), '--yes')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('Continuing with the installer from ' + str(source), result.stdout)
+        manifest, files, blocks = self.installed_blocks()
+        self.assertEqual(manifest['version'], version)
+        self.assertEqual(len(blocks), 2)
+        for text in files + blocks:
+            self.assertIn('(variant a)', text)
+        snapshot = [(self.root/'manifest.json').read_bytes()] + [p.read_bytes() for p in (self.home/'.codex/AGENTS.md', self.home/'.claude/CLAUDE.md')]
+        source, version = variant_source(self.base, 'b')
+        result = self.run_child('update', '--version', version, '--source', str(source), '--dry-run')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('Continuing with the installer', result.stdout)
+        self.assertEqual([(self.root/'manifest.json').read_bytes()] + [p.read_bytes() for p in (self.home/'.codex/AGENTS.md', self.home/'.claude/CLAUDE.md')], snapshot)
+        # Without --version the parent must not judge the package VERSION with its own constant.
+        source, version = variant_source(self.base, 'c')
+        result = self.run_child('install', '--source', str(source), '--yes')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        manifest, files, blocks = self.installed_blocks()
+        self.assertEqual(manifest['version'], version)
+        self.assertIn('(variant c)', files[0])
+        # Downloaded/archived packages: the parent verifies and unpacks, the target installer writes.
+        source, version = variant_source(self.base, 'd')
+        (source/'RELEASE.json').write_text(json.dumps({'version': version, 'source_commit': 'a'*40,
+                                                       'development_build': False}), encoding='utf-8')
+        asset = self.base/('workflow-harness-' + version + '.tar.gz')
+        with tarfile.open(asset, 'w:gz') as tar:
+            for rel in cli.PACKAGE_FILES + ['RELEASE.json']:
+                tar.add(source/rel, arcname=rel)
+        sums = self.base/'SHA256SUMS'
+        sums.write_text(cli.digest(asset.read_bytes()) + '  ' + asset.name + '\n', encoding='utf-8')
+        result = self.run_child('update', '--version', version, '--archive', str(asset), '--checksums', str(sums), '--yes')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('Continuing with the installer', result.stdout)
+        manifest, files, blocks = self.installed_blocks()
+        self.assertEqual((manifest['version'], manifest['source_commit']), (version, 'a'*40))
+        self.assertIn('(variant d)', files[1])
+        source, version = variant_source(self.base, 'e', exit_code=7)
+        result = self.run_child('update', '--version', version, '--source', str(source), '--yes')
+        self.assertEqual(result.returncode, 7, result.stderr)
+        source, version = variant_source(self.base, 'f', version_file='v9.9.9')
+        result = self.run_child('update', '--version', version, '--source', str(source), '--yes')
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('Continuing with the installer', result.stdout)
+        self.assertIn('Package VERSION does not match requested version', result.stderr)
+        self.assertEqual(json.loads((self.root/'manifest.json').read_text(encoding='utf-8'))['version'], cli.VERSION + '-d')
+        self.assertEqual(real_state(), before)
+
+    def test_delegate_skips_same_installer_marker_and_missing_code(self):
+        source, _ = variant_source(self.base, 'skip')
+        with patch.object(cli.subprocess, 'Popen') as popen:
+            self.assertIsNone(cli.delegate(['update'], ROOT))
+            with patch.dict(os.environ, {cli.DELEGATED: '1'}):
+                self.assertIsNone(cli.delegate(['update'], source))
+            (source/'lib/harness_cli.py').unlink()
+            self.assertIsNone(cli.delegate(['update'], source))
+            popen.assert_not_called()
+
+    def test_delegate_arguments_exit_codes_and_interrupt(self):
+        source, _ = variant_source(self.base, 'args')
+        with patch.object(cli.subprocess, 'Popen') as popen, redirect_stdout(io.StringIO()):
+            popen.return_value.wait.return_value = 0
+            argv = ['update', '--archive', 'a', '--checksums', 'b', '--source=c', '--sou', 'd', '--version', 'v1.0.0', '--yes']
+            self.assertEqual(cli.delegate(argv, source), 0)
+            command = popen.call_args[0][0]
+            self.assertEqual(command[:2], [sys.executable, str(source/'lib/harness_cli.py')])
+            self.assertEqual(command[2:], ['update', '--sou', 'd', '--version', 'v1.0.0', '--yes', '--source', str(source)])
+            self.assertEqual(popen.call_args[1]['env'][cli.DELEGATED], '1')
+            popen.return_value.wait.return_value = -2
+            self.assertEqual(cli.delegate(['update'], source), 130)
+            popen.return_value.wait.side_effect = [KeyboardInterrupt, 0]
+            with self.assertRaises(KeyboardInterrupt):
+                cli.delegate(['update'], source)
+            self.assertEqual(popen.return_value.wait.call_count, 4)
+        # argparse keeps the last value, so the appended --source wins over an abbreviation.
+        parser = cli.argparse.ArgumentParser()
+        parser.add_argument('--source')
+        self.assertEqual(parser.parse_args(command[3:5] + command[-2:]).source, str(source))
 
 if __name__=='__main__':unittest.main()

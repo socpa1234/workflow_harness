@@ -21,6 +21,28 @@ spec.loader.exec_module(cli)
 ORIGINAL_DESKTOP_PACKAGES = cli.desktop_packages
 
 
+def variant_source(base, tag, exit_code=None, version_file=None):
+    """Copy the package with a different installer so install/update must delegate to it."""
+    source = base/('variant ' + tag)
+    for rel in cli.PACKAGE_FILES:
+        target = source/rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(ROOT/rel, target)
+    version = cli.VERSION + '-' + tag
+    (source/'VERSION').write_text((version_file or version) + '\n', encoding='utf-8')
+    code = source/'lib/harness_cli.py'
+    text = code.read_text(encoding='utf-8')
+    replacements = [("VERSION = '" + cli.VERSION + "'", "VERSION = '" + version + "'"),
+                    ('Project plans and shared memory live under', 'Project plans (variant ' + tag + ') and shared memory live under')]
+    if exit_code is not None:
+        replacements.append(('def main(argv=None):\n', 'def main(argv=None):\n    return ' + str(exit_code) + '\n'))
+    for old, new in replacements:
+        assert text.count(old) == 1, old
+        text = text.replace(old, new)
+    code.write_text(text, encoding='utf-8')
+    return source, version
+
+
 class WindowsFixture(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(prefix='harness windows ')
@@ -323,6 +345,14 @@ class WindowsTests(WindowsFixture):
         self.assertFalse((repo/'sub dir/.harness').exists())
         self.assertEqual(cli.workspace_root(main_start), (repo.resolve(), None))
 
+    def test_delegate_runs_utf8_python_on_windows(self):
+        source, _ = variant_source(self.base, 'utf8')
+        with patch.object(cli.subprocess, 'Popen') as popen, redirect_stdout(io.StringIO()):
+            popen.return_value.wait.return_value = 3
+            self.assertEqual(cli.delegate(['update', '--yes'], source), 3)
+        command = popen.call_args[0][0]
+        self.assertEqual(command[:4], [sys.executable, '-X', 'utf8', str(source/'lib/harness_cli.py')])
+
     @unittest.skipUnless(os.name == 'nt', 'requires native Windows PowerShell')
     def test_native_powershell_lifecycle_and_exit_codes(self):
         self.runcli('install')
@@ -356,6 +386,15 @@ class WindowsTests(WindowsFixture):
         source, version = self.new_source()
         result = run('update', '--version', version, '--source', str(source), '--yes')
         self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(run('status').returncode, 0)
+        # Launcher -> installed CLI -> target package installer, with the exit code passed back.
+        source, version = variant_source(self.base, 'native')
+        result = run('update', '--version', version, '--source', str(source), '--yes')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('Continuing with the installer', result.stdout)
+        self.assertIn('(variant native)', (self.home/'.codex/AGENTS.md').read_text(encoding='utf-8'))
+        source, version = variant_source(self.base, 'native-exit', exit_code=7)
+        self.assertEqual(run('update', '--version', version, '--source', str(source), '--yes').returncode, 7)
         self.assertEqual(run('status').returncode, 0)
         result = run('uninstall', '--yes')
         self.assertEqual(result.returncode, 0, result.stderr)

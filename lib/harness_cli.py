@@ -714,6 +714,48 @@ def remote_source(args, tmp):
     return dst
 
 
+DELEGATED = 'WORKFLOW_HARNESS_DELEGATED'
+SOURCE_OPTIONS = ('--source', '--archive', '--checksums')
+
+
+def delegated_args(argv, source):
+    out = []
+    skip = False
+    for arg in argv:
+        if skip:
+            skip = False
+        elif arg in SOURCE_OPTIONS:
+            skip = True
+        elif not arg.startswith(tuple(o + '=' for o in SOURCE_OPTIONS)):
+            out.append(arg)
+    # Abbreviations (for example --sou) may remain; argparse keeps the last value, and a source wins over an archive.
+    return out + ['--source', str(source)]
+
+
+def delegate(argv, source):
+    """Run the target package's installer so it writes its own settings; None means continue here."""
+    target = source / 'lib/harness_cli.py'
+    if os.environ.get(DELEGATED) or target.is_symlink() or reparse_point(target) or not target.is_file():
+        return None
+    if target.read_bytes() == Path(__file__).resolve().read_bytes():
+        return None
+    print('Continuing with the installer from ' + str(source))
+    sys.stdout.flush()
+    command = [sys.executable] + (['-X', 'utf8'] if windows() else []) + [str(target)] + delegated_args(argv, source)
+    process = subprocess.Popen(command, env=dict(os.environ, **{DELEGATED: '1'}))
+    interrupted = False
+    while True:
+        try:
+            code = process.wait()
+            break
+        except KeyboardInterrupt:
+            # Keep the downloaded package until the target installer has finished.
+            interrupted = True
+    if interrupted:
+        raise KeyboardInterrupt
+    return 128 - code if code < 0 else code
+
+
 def main(argv=None):
     if windows():
         # Redirected Windows streams otherwise use the ANSI code page (e.g. cp1252).
@@ -741,6 +783,7 @@ def main(argv=None):
             p.add_argument('--checksums', type=Path)
         if name == 'init':
             p.add_argument('repo', nargs='?', type=Path, default=Path.cwd())
+    argv = list(sys.argv[1:] if argv is None else argv)
     args = parser.parse_args(argv)
     args.root = args.root.expanduser().absolute()
     safe_parent(args.root)
@@ -759,6 +802,9 @@ def main(argv=None):
             raise Error('update requires --version')
         with tempfile.TemporaryDirectory(prefix='workflow-download-') as tmp:
             source = args.source.resolve() if args.source else remote_source(args, Path(tmp))
+            code = delegate(argv, source)
+            if code is not None:
+                return code
             install(args, source)
     elif args.command == 'status':
         status(args)
@@ -769,7 +815,9 @@ def main(argv=None):
 
 if __name__ == '__main__':
     try:
-        main()
+        code = main()
+        if isinstance(code, int):
+            sys.exit(code)
     except (Error, OSError, ValueError, subprocess.CalledProcessError, tarfile.TarError) as exc:
         print('Error: ' + str(exc), file=sys.stderr)
         sys.exit(1)
