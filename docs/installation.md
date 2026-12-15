@@ -38,7 +38,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File $harness uninstall --dry
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File $harness uninstall --yes
 ```
 
-macOS v0.1.2 설치는 v0.2.3으로 업데이트할 수 있다. 같은 버전의 다른 내용으로 덮어쓰는 것은 거부하며 개발 시험은 별도 root/bin을 사용한다. `install.ps1`은 독립 릴리스 자산이다. 독립 설치기는 `--version`으로 버전을 고정해 HTTPS 패키지·SHA256SUMS를 검증하고, 각 리다이렉트도 HTTPS로 제한한다. tar 파일 목록은 구 v0.1.2 macOS updater와 호환되도록 유지한다.
+macOS v0.1.2 설치는 v0.2.3으로 업데이트할 수 있다. 같은 버전의 다른 내용으로 덮어쓰는 것은 거부하며 개발 시험은 별도 root/bin을 사용한다. `--source`로 준 폴더에 다른 설치기 코드가 있으면 그 폴더의 설치기가 실행된다. `install.ps1`은 독립 릴리스 자산이다. 독립 설치기는 `--version`으로 버전을 고정해 HTTPS 패키지·SHA256SUMS를 검증하고, 각 리다이렉트도 HTTPS로 제한한다. tar 파일 목록은 구 v0.1.2 macOS updater와 호환되도록 유지한다. 압축 해제와 파일 목록 검사는 대상 설치기에 넘기기 전에 실행 중인 CLI가 하기 때문이다.
 
 Windows/macOS CI를 구성했으며 Windows PowerShell5.1/Python3.9, pwsh/Python3.12에서 native 실행기·실제 junction·현재 사용자 MSIX 조회를 검사한다. 릴리스는 이 CI가 모두 성공해야 게시한다. 실제 실행 결과는 해당 태그의 Actions run에서 확인한다. Mac의 pwsh 실행과 OS mock 결과만으로 Windows 실행 통과를 판단하지 않는다. 새 Codex/Claude Code 앱 세션에서 공통 규칙과 두 reviewer가 보이는지는 사용자 환경에서 별도 확인해야 한다.
 
@@ -71,7 +71,7 @@ sh /tmp/workflow-harness-install.sh --version v0.2.3 --tool both --yes
 
 ## 기존 설정과 데이터
 
-기존 개인 AGENTS.md / CLAUDE.md는 하네스 관리 블록만 추가한다. 업데이트는 이전 관리 블록을 지우고 새 블록을 파일 끝에 붙이며, 블록 밖 내용은 바꾸지 않는다. 지침 파일 symlink, 기존 비소유 reviewer 등록, 수정된 관리 블록·설치 파일은 덮어쓰지 않고 중단한다. 기존 plan-reviewer 링크가 개발 체크아웃의 .codex/agents/plan-reviewer.toml을 가리키고 내용이 배포된 개발 등록 원본과 일치하면 백업 전환한다. 다른 링크·파일은 충돌로 보존한다.
+기존 개인 AGENTS.md / CLAUDE.md는 하네스 관리 블록만 추가한다. 업데이트는 이전 관리 블록을 지우고 새 블록을 파일 끝에 붙이며, 블록 밖 내용은 바꾸지 않는다. 관리 블록과 검토자 등록 파일은 대상 버전의 설치기가 쓴다. 설치된 CLI는 대상 패키지의 설치기 코드가 다르면 그 설치기를 실행해 계속하며, 이 동작은 v0.2.4 이후에 설치된 CLI에 있다. v0.2.3 이하의 CLI로 업데이트하면 그 CLI가 블록과 등록 파일을 쓰므로, 대상 버전에서 바뀐 문구는 다음 업데이트에서 들어간다. 바로 맞추려면 그 버전의 독립 설치기(`install.sh`, `install.ps1`)를 실행한다. 독립 설치기는 기존 설치를 업데이트한다. 지침 파일 symlink, 기존 비소유 reviewer 등록, 수정된 관리 블록·설치 파일은 덮어쓰지 않고 중단한다. 기존 plan-reviewer 링크가 개발 체크아웃의 .codex/agents/plan-reviewer.toml을 가리키고 내용이 배포된 개발 등록 원본과 일치하면 백업 전환한다. 다른 링크·파일은 충돌로 보존한다.
 
 변경 목록은 항상 표시한다. 비대화형 실행은 --yes가 필요하며 --dry-run은 설치 설정을 변경하지 않는다. root/backups/에 변경 전 내용과 복구 자료가 남는다. 실행 중 강제 종료 후 .lock이 남았다면 재실행하지 말고 backups의 changes.json과 실제 파일을 확인해 복구해야 한다.
 
